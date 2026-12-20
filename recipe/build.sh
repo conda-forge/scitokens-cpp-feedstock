@@ -18,7 +18,11 @@ cmake --build . --verbose --parallel ${CPU_COUNT}
 
 # test
 if [[ "${CONDA_BUILD_CROSS_COMPILATION:-}" != "1" || "${CROSSCOMPILING_EMULATOR:-}" != "" ]]; then
-	ctest --output-on-failure --no-tests=error --parallel ${CPU_COUNT}
+	# These compare demo.scitokens.org's live JWKS with a copy in the tests,
+	# which went stale when the server added an ML-DSA key; see also
+	# https://github.com/scitokens/scitokens-cpp/issues/200
+	GTEST_FILTER='-KeycacheTest.RefreshTest:KeycacheTest.LoadJwksTriggersRefreshWhenStale' \
+		ctest --output-on-failure --no-tests=error --parallel ${CPU_COUNT}
 fi
 
 # install
