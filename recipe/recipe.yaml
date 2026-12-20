@@ -38,7 +38,7 @@ requirements:
       then: make
     - if: not unix
       then: ninja
-    - pkg-config
+    - pkgconf
     - python ${{ python_min }}.*
   host:
     - gtest
