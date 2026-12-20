@@ -14,7 +14,9 @@ source:
   patches:
     # https://github.com/scitokens/scitokens-cpp/issues/61
     - vendor-jwt-cpp.patch
-    - 0001-fix-concurrent-cache-test.patch
+    # Backport of https://github.com/scitokens/scitokens-cpp/pull/230 (merged
+    # after 1.4.1); drop on the next release.
+    - 0001-Fix-two-flaky-tests-LoadJwksTest-and-ConcurrentNewIs.patch
 
 build:
   number: 0
@@ -22,7 +24,8 @@ build:
   dynamic_linking:
     overdepending_behavior: error
     overlinking_behavior: error
-    # shortcut: the checker misclassifies this package's own SONAME; remove when fixed.
+    # rattler-build reports the package's own SONAME as overlinking:
+    # https://github.com/prefix-dev/rattler-build/issues/3005 (fixed, unreleased)
     missing_dso_allowlist:
       - lib/libSciTokens.so.0
 
@@ -72,8 +75,6 @@ about:
     valid). This is convenient for a federated environment where several
     otherwise-independent storage endpoints want to delegate trust for an
     issuer for managing a storage allocation.
-
-
   homepage: https://github.com/scitokens/scitokens-cpp
   repository: https://github.com/scitokens/scitokens-cpp
 

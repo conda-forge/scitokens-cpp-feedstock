@@ -1,0 +1,88 @@
+From 911e44e6878ac4651d709d84ff9013c46a959805 Mon Sep 17 00:00:00 2001
+From: Derek Weitzel <djw8605@gmail.com>
+Date: Tue, 24 Nov 2026 11:02:05 -0600
+Subject: [PATCH] Fix two flaky tests: LoadJwksTest and
+ ConcurrentNewIssuerLookup
+
+KeycacheTest.LoadJwksTest: RefreshExpiredTest sets
+keycache.expiration_interval_s to 0 and never restored it (SetGetUpdateTest
+and SetGetExpirationTest leaked their intervals too). The fixture's SetUp
+then stores keys with expires == now, so if keycache_load_jwks runs in the
+next second the entry is expired, load_jwks refetches from the network and
+next_update moves by one second. Save the update/expiration intervals in
+SetUp and restore them in TearDown.
+
+IntegrationTest.ConcurrentNewIssuerLookup: expired_keys is counted when a
+thread's first, unlocked DB lookup misses. A thread scheduled after the
+fetching thread has stored the keys finds them on that first lookup and
+correctly skips the counter, so requiring all NUM_THREADS to increment it
+was racy (26/30 failures locally). The thundering-herd guarantee is still
+asserted via exactly one successful_key_lookup and all threads validating;
+expired_keys is now checked to be within [1, NUM_THREADS].
+
+---
+ test/integration_test.cpp | 11 +++++++----
+ test/main.cpp             | 18 ++++++++++++++++++
+ 2 files changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/test/integration_test.cpp b/test/integration_test.cpp
+index 8236d22..3badcdb 100644
+--- a/test/integration_test.cpp
++++ b/test/integration_test.cpp
+@@ -1570,10 +1570,13 @@ TEST_F(IntegrationTest, ConcurrentNewIssuerLookup) {
+         << NUM_THREADS << " concurrent requests";
+ 
+     // The expired_keys counter tracks entries into the "no cached keys" path.
+-    // With a fresh cache, all threads should hit this path because they all
+-    // check the DB before acquiring the per-issuer lock.
+-    EXPECT_EQ(new_expired_keys, static_cast<uint64_t>(NUM_THREADS))
+-        << "All threads should enter the expired_keys code path";
++    // The fetching thread always takes it, but a thread scheduled after the
++    // keys were stored finds them on its first DB check and skips it, so the
++    // count is between 1 and NUM_THREADS depending on scheduling.
++    EXPECT_GE(new_expired_keys, 1u)
++        << "At least the fetching thread should enter the expired_keys path";
++    EXPECT_LE(new_expired_keys, static_cast<uint64_t>(NUM_THREADS))
++        << "At most one expired_keys entry per thread";
+ 
+     // unique_cache destructor will clean up the temporary cache directory
+ }
+diff --git a/test/main.cpp b/test/main.cpp
+index 61fffa2..e3793eb 100644
+--- a/test/main.cpp
++++ b/test/main.cpp
+@@ -908,13 +908,31 @@ class KeycacheTest : public ::testing::Test {
+         return -1;
+     }
+ 
++    // Several tests change the keycache intervals; restore them so a later
++    // test (e.g. LoadJwksTest after RefreshExpiredTest) doesn't run with an
++    // expiration interval of 0 and see its cached keys expire mid-test.
++    int original_update_interval = 0;
++    int original_expiration_interval = 0;
++
+     void SetUp() override {
+         char *err_msg = nullptr;
++        original_update_interval =
++            scitoken_config_get_int("keycache.update_interval_s", &err_msg);
++        original_expiration_interval =
++            scitoken_config_get_int("keycache.expiration_interval_s", &err_msg);
+         auto rv = keycache_set_jwks(demo_scitokens_url.c_str(),
+                                     demo_scitokens.c_str(), &err_msg);
+         ASSERT_TRUE(rv == 0) << err_msg;
+     }
+ 
++    void TearDown() override {
++        char *err_msg = nullptr;
++        scitoken_config_set_int("keycache.update_interval_s",
++                                original_update_interval, &err_msg);
++        scitoken_config_set_int("keycache.expiration_interval_s",
++                                original_expiration_interval, &err_msg);
++    }
++
+     // Reference copy of the keys at https://demo.scitokens.org/oauth2/certs;
+     // may need to be updated periodically.
+     std::string demo_scitokens =
+-- 
+2.55.0
+
